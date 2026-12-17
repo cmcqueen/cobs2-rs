@@ -4,8 +4,8 @@ use crate::{Error, Result};
 
 /// Calculate the minimum possible COBS encoded output size, for a given size of input data.
 pub const fn encode_min_output_size(input_len: usize) -> usize {
-    if input_len >= usize::max_value() - 1 {
-        usize::max_value()
+    if input_len >= usize::MAX - 1 {
+        usize::MAX
     } else {
         input_len + 1
     }
@@ -15,12 +15,12 @@ pub const fn encode_min_output_size(input_len: usize) -> usize {
 pub const fn encode_max_output_size(input_len: usize) -> usize {
     if input_len == 0 {
         1
-    } else if input_len >= usize::max_value() - 253 {
-        usize::max_value()
+    } else if input_len >= usize::MAX - 253 {
+        usize::MAX
     } else {
         let increase = (input_len + 253) / 254;
-        if input_len >= usize::max_value() - increase {
-            usize::max_value()
+        if input_len >= usize::MAX - increase {
+            usize::MAX
         } else {
             input_len + increase
         }

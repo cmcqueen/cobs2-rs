@@ -129,12 +129,12 @@ fn test_cobsr_encode_min_output_size() {
     assert_eq!(510, cobsr::encode_min_output_size(510));
 
     assert_eq!(
-        usize::max_value(),
-        cobsr::encode_min_output_size(usize::max_value())
+        usize::MAX,
+        cobsr::encode_min_output_size(usize::MAX)
     );
     assert_eq!(
-        usize::max_value() - 1,
-        cobsr::encode_min_output_size(usize::max_value() - 1)
+        usize::MAX - 1,
+        cobsr::encode_min_output_size(usize::MAX - 1)
     );
 }
 
@@ -155,13 +155,13 @@ fn test_cobsr_encode_max_output_size() {
     assert_eq!(513, cobsr::encode_max_output_size(510));
 
     assert_eq!(
-        usize::max_value(),
-        cobsr::encode_max_output_size(usize::max_value())
+        usize::MAX,
+        cobsr::encode_max_output_size(usize::MAX)
     );
-    let increase = usize::max_value() / 255;
+    let increase = usize::MAX / 255;
     assert_eq!(
-        usize::max_value(),
-        cobsr::encode_max_output_size(usize::max_value() - increase)
+        usize::MAX,
+        cobsr::encode_max_output_size(usize::MAX - increase)
     );
 }
 
@@ -183,12 +183,12 @@ fn test_cobsr_decode_min_output_size() {
     assert_eq!(509, cobsr::decode_min_output_size(512));
 
     assert_eq!(
-        usize::max_value() - (usize::max_value() - 2) / 255 - 2,
-        cobsr::decode_min_output_size(usize::max_value() - 1)
+        usize::MAX - (usize::MAX - 2) / 255 - 2,
+        cobsr::decode_min_output_size(usize::MAX - 1)
     );
     assert_eq!(
-        usize::max_value() - (usize::max_value() - 1) / 255 - 1,
-        cobsr::decode_min_output_size(usize::max_value())
+        usize::MAX - (usize::MAX - 1) / 255 - 1,
+        cobsr::decode_min_output_size(usize::MAX)
     );
 }
 
@@ -200,12 +200,12 @@ fn test_cobsr_decode_max_output_size() {
     assert_eq!(3, cobsr::decode_max_output_size(3));
 
     assert_eq!(
-        usize::max_value() - 1,
-        cobsr::decode_max_output_size(usize::max_value() - 1)
+        usize::MAX - 1,
+        cobsr::decode_max_output_size(usize::MAX - 1)
     );
     assert_eq!(
-        usize::max_value(),
-        cobsr::decode_max_output_size(usize::max_value())
+        usize::MAX,
+        cobsr::decode_max_output_size(usize::MAX)
     );
 }
 
