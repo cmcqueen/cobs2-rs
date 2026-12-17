@@ -206,6 +206,93 @@ fn test_cobs_array_predefined() {
 }
 
 #[test]
+fn test_cobs_encode_to_slice_predefined() {
+    for mapping in PREDEFINED_ENCODINGS.iter() {
+        // Exactly-sized buffer should succeed, and be completely used.
+        let mut encode_out_vec = vec![0xCC_u8; mapping.encoded.len()];
+        let mut out: &mut [u8] = &mut encode_out_vec[..];
+        assert_eq!(cobs::encode_to(&mut out, mapping.rawdata), Ok(()), "{}", mapping.description);
+        assert_eq!(out.len(), 0, "{}", mapping.description);
+        assert_eq!(encode_out_vec, mapping.encoded, "{}", mapping.description);
+
+        // Max-sized buffer should succeed, with the slice advanced past the output.
+        let buf_len = cobs::encode_max_output_size(mapping.rawdata.len());
+        let mut encode_out_vec = vec![0xCC_u8; buf_len];
+        let mut out: &mut [u8] = &mut encode_out_vec[..];
+        assert_eq!(cobs::encode_to(&mut out, mapping.rawdata), Ok(()), "{}", mapping.description);
+        let used_len = buf_len - out.len();
+        assert_eq!(&encode_out_vec[..used_len], mapping.encoded, "{}", mapping.description);
+
+        // One byte too small should fail.
+        let mut encode_out_vec = vec![0xCC_u8; mapping.encoded.len() - 1];
+        let mut out: &mut [u8] = &mut encode_out_vec[..];
+        assert_eq!(
+            cobs::encode_to(&mut out, mapping.rawdata),
+            Err(::cobs2::Error::OutputBufferTooSmall),
+            "{}",
+            mapping.description
+        );
+    }
+}
+
+#[test]
+fn test_cobs_encode_to_slice_appends() {
+    // Successive encodes into one buffer are placed one after the other.
+    let mut buf = [0xCC_u8; 20];
+    let mut out: &mut [u8] = &mut buf;
+    cobs::encode_to(&mut out, b"AB\0C").unwrap();
+    cobs::encode_to(&mut out, b"\0").unwrap();
+    let used_len = 20 - out.len();
+    assert_eq!(&buf[..used_len], b"\x03AB\x02C\x01\x01");
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobs_encode_to_vector_predefined() {
+    for mapping in PREDEFINED_ENCODINGS.iter() {
+        // Output is appended to any existing vector content.
+        let mut encode_out_vec = b"prefix".to_vec();
+        assert_eq!(cobs::encode_to(&mut encode_out_vec, mapping.rawdata), Ok(()), "{}", mapping.description);
+        assert_eq!(&encode_out_vec[..6], b"prefix", "{}", mapping.description);
+        assert_eq!(&encode_out_vec[6..], mapping.encoded, "{}", mapping.description);
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobs_encode_to_matches_iter() {
+    // Compare against the independent iterator encoder implementation, for many lengths and
+    // densities of zero-bytes, covering block-boundary cases around multiples of 254.
+    let mut seed: u32 = 1;
+    let mut rnd = || {
+        seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+        (seed >> 16) as u8
+    };
+    for len in 0..1200_usize {
+        for zero_1_in in [0_u8, 1, 2, 8, 128, 255] {
+            let data: Vec<u8> = (0..len)
+                .map(|_| {
+                    let r = rnd();
+                    if zero_1_in != 0 && r % zero_1_in == 0 { 0 } else { r | 1 }
+                })
+                .collect();
+            let expected: Vec<u8> = cobs::encode_iter(data.iter().copied()).collect();
+
+            let mut encode_out_vec = Vec::new();
+            cobs::encode_to(&mut encode_out_vec, &data).unwrap();
+            assert_eq!(encode_out_vec, expected, "len {} zero_1_in {}", len, zero_1_in);
+
+            let mut buf = vec![0xCC_u8; expected.len()];
+            assert_eq!(cobs::encode_array(&mut buf, &data).unwrap(), &expected[..]);
+            let mut buf = vec![0xCC_u8; expected.len() - 1];
+            assert_eq!(cobs::encode_array(&mut buf, &data), Err(::cobs2::Error::OutputBufferTooSmall));
+
+            assert_eq!(cobs::decode_vector(&expected).unwrap(), data);
+        }
+    }
+}
+
+#[test]
 fn test_cobs_decode_array_predefined() {
     for mapping in PREDEFINED_DECODINGS.iter() {
         let mut decode_out_vec = vec![0_u8; cobs::decode_max_output_size(mapping.encoded.len())];

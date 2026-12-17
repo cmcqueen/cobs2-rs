@@ -1,6 +1,6 @@
 //! This module contains functions for standard COBS encoding and decoding.
 
-use crate::{Error, Result};
+use crate::{CobsWrite, Error, Result};
 
 /// Calculate the minimum possible COBS encoded output size, for a given size of input data.
 pub const fn encode_min_output_size(input_len: usize) -> usize {
@@ -60,6 +60,62 @@ fn decode_size_hint(in_hint: (usize, Option<usize>)) -> (usize, Option<usize>) {
     (lower_bound, upper_bound)
 }
 
+/// Encode data into COBS encoded form, writing output to the given [`CobsWrite`] sink.
+///
+/// The output data is COBS-encoded, containing no zero-bytes.
+///
+/// Output is only ever appended to `out`, so any append-only sink can be used: a `&mut [u8]`
+/// cursor, a `Vec<u8>`, or a user-defined container implementing [`CobsWrite`].
+///
+/// Errors returned by `out` are passed on to the caller. In that case, `out` may hold a partial
+/// encoding. For a `&mut [u8]` sink, the following error could be returned:
+///
+/// * [`Error::OutputBufferTooSmall`]
+///
+/// Example:
+///
+///     let mut cobs_buf = [0x55_u8; 1000];
+///     let mut out: &mut [u8] = &mut cobs_buf;
+///     let data = b"ABC\0ghij\0xyz";
+///     cobs2::cobs::encode_to(&mut out, data).unwrap();
+///     let unused_len = out.len();
+///     let used_len = cobs_buf.len() - unused_len;
+///     assert_eq!(&cobs_buf[..used_len], b"\x04ABC\x05ghij\x04xyz");
+///
+///     let mut cobs_vec = Vec::new();
+///     cobs2::cobs::encode_to(&mut cobs_vec, data).unwrap();
+///     assert_eq!(cobs_vec, b"\x04ABC\x05ghij\x04xyz");
+///
+pub fn encode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<()>
+where
+    W: CobsWrite + ?Sized,
+{
+    // Each COBS block is a code byte followed by up to 254 non-zero data bytes. Because the
+    // whole input is available, find each block's length before writing it, so the code byte
+    // can be written first, without needing to go back and patch it.
+    loop {
+        let limit = core::cmp::min(in_buf.len(), 0xFE);
+        match in_buf[..limit].iter().position(|&x| x == 0) {
+            Some(run_len) => {
+                // Block ends with an (implied) zero, which is consumed.
+                out.write_bytes(&[run_len as u8 + 1])?;
+                out.write_bytes(&in_buf[..run_len])?;
+                in_buf = &in_buf[run_len + 1..];
+            }
+            None => {
+                out.write_bytes(&[limit as u8 + 1])?;
+                out.write_bytes(&in_buf[..limit])?;
+                in_buf = &in_buf[limit..];
+                // A short block, or the end of the input, is the end of the encoding.
+                // Otherwise, it was a maximum-length 0xFF block, which has no implied zero.
+                if limit < 0xFE || in_buf.is_empty() {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
 /// Encode data into COBS encoded form, writing output to the given output buffer.
 ///
 /// The output data is COBS-encoded, containing no zero-bytes.
@@ -75,6 +131,8 @@ fn decode_size_hint(in_hint: (usize, Option<usize>)) -> (usize, Option<usize>) {
 ///
 /// * [`Error::OutputBufferTooSmall`]
 ///
+/// See also [`encode_to()`], which can write to other types of output.
+///
 /// Example:
 ///
 ///     let mut cobs_buf = [0x55_u8; 1000];
@@ -83,43 +141,11 @@ fn decode_size_hint(in_hint: (usize, Option<usize>)) -> (usize, Option<usize>) {
 ///     assert_eq!(data_cobs.unwrap(), b"\x04ABC\x05ghij\x04xyz");
 ///
 pub fn encode_array<'a>(out_buf: &'a mut [u8], in_buf: &[u8]) -> Result<&'a [u8]> {
-    let mut code_i = 0;
-    let mut out_i = 1;
-
-    if code_i >= out_buf.len() {
-        return Err(Error::OutputBufferTooSmall);
-    }
-    for x in in_buf {
-        if out_i - code_i >= 0xFF {
-            out_buf[code_i] = 0xFF;
-            code_i = out_i;
-            if code_i >= out_buf.len() {
-                return Err(Error::OutputBufferTooSmall);
-            }
-            out_i = code_i + 1;
-        }
-        if *x == 0 {
-            out_buf[code_i] = (out_i - code_i) as u8;
-            code_i = out_i;
-            if code_i >= out_buf.len() {
-                return Err(Error::OutputBufferTooSmall);
-            }
-            out_i = code_i + 1;
-        } else {
-            if out_i >= out_buf.len() {
-                return Err(Error::OutputBufferTooSmall);
-            }
-            out_buf[out_i] = *x;
-            out_i += 1;
-        }
-    }
-
-    // We've reached the end of the source data.
-    // Finalise the remaining output. In particular, write the code (length) byte.
-    // Update the pointer to calculate the final output length.
-    out_buf[code_i] = (out_i - code_i) as u8;
-
-    Ok(&out_buf[..out_i])
+    let out_len = out_buf.len();
+    let mut out: &mut [u8] = &mut *out_buf;
+    encode_to(&mut out, in_buf)?;
+    let used_len = out_len - out.len();
+    Ok(&out_buf[..used_len])
 }
 
 /// Encode data into COBS encoded form, returning output as a vector of `u8`.
@@ -134,43 +160,8 @@ pub fn encode_array<'a>(out_buf: &'a mut [u8], in_buf: &[u8]) -> Result<&'a [u8]
 ///
 #[cfg(feature = "alloc")]
 pub fn encode_vector(in_buf: &[u8]) -> Result<alloc::vec::Vec<u8>> {
-    let mut code_i = 0;
-    let mut run_len = 0_u8;
     let mut out_vec = alloc::vec::Vec::<u8>::with_capacity(encode_max_output_size(in_buf.len()));
-
-    for x in in_buf {
-        if run_len == 0xFF {
-            out_vec[code_i] = 0xFF;
-            code_i += 0xFF;
-            run_len = 0;
-        }
-        if *x == 0 {
-            if run_len == 0 {
-                out_vec.push(1);
-                code_i += 1;
-            } else {
-                out_vec[code_i] = run_len;
-                code_i += run_len as usize;
-            }
-            run_len = 0;
-        } else {
-            if run_len == 0 {
-                out_vec.push(0xFF);
-                run_len = 1;
-            }
-            out_vec.push(*x);
-            run_len += 1;
-        }
-    }
-
-    // We've reached the end of the source data.
-    // Finalise the remaining output. In particular, write the code (length) byte.
-    if run_len == 0 {
-        out_vec.push(1);
-    } else {
-        out_vec[code_i] = run_len;
-    }
-
+    encode_to(&mut out_vec, in_buf)?;
     Ok(out_vec)
 }
 
