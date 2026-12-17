@@ -106,6 +106,42 @@ impl fmt::Display for Error {
 /// in which the error type is [Error].
 pub type Result<T> = core::result::Result<T, crate::Error>;
 
+/// An append-only byte sink that encoding functions can write their output to.
+///
+/// This is implemented for:
+///
+/// * `&mut [u8]`: a cursor over a fixed-size buffer. Each write fills the start of the slice,
+///   then advances the slice past the bytes written, so after encoding, the slice refers to
+///   the unused remainder of the buffer. Writes that don't fit return
+///   [`Error::OutputBufferTooSmall`], having written nothing.
+/// * `Vec<u8>` (requires feature `alloc`): writes are appended to the vector.
+///
+/// Implement it for other containers to have encoders write directly into them.
+pub trait CobsWrite {
+    /// Append all of `data` to the output, or return an error.
+    fn write_bytes(&mut self, data: &[u8]) -> Result<()>;
+}
+
+impl CobsWrite for &mut [u8] {
+    fn write_bytes(&mut self, data: &[u8]) -> Result<()> {
+        if data.len() > self.len() {
+            return Err(Error::OutputBufferTooSmall);
+        }
+        let (head, tail) = core::mem::take(self).split_at_mut(data.len());
+        head.copy_from_slice(data);
+        *self = tail;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl CobsWrite for alloc::vec::Vec<u8> {
+    fn write_bytes(&mut self, data: &[u8]) -> Result<()> {
+        self.extend_from_slice(data);
+        Ok(())
+    }
+}
+
 pub mod cobs;
 
 pub mod cobsr;
