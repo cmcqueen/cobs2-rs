@@ -375,6 +375,88 @@ fn test_cobsr_encode_array_buffer_too_small() {
 }
 
 #[test]
+fn test_cobsr_decode_to_slice_predefined() {
+    let encodings = PREDEFINED_ENCODINGS.iter().chain(PREDEFINED_DECODINGS.iter());
+    for mapping in encodings {
+        // Exactly-sized buffer should succeed, and be completely used.
+        let mut decode_out_vec = vec![0xCC_u8; mapping.rawdata.len()];
+        let mut out: &mut [u8] = &mut decode_out_vec[..];
+        assert_eq!(cobsr::decode_to(&mut out, mapping.encoded), Ok(()), "{}", mapping.description);
+        assert_eq!(out.len(), 0, "{}", mapping.description);
+        assert_eq!(decode_out_vec, mapping.rawdata, "{}", mapping.description);
+
+        // Max-sized buffer should succeed, with the slice advanced past the output.
+        let buf_len = cobsr::decode_max_output_size(mapping.encoded.len());
+        let mut decode_out_vec = vec![0xCC_u8; buf_len];
+        let mut out: &mut [u8] = &mut decode_out_vec[..];
+        assert_eq!(cobsr::decode_to(&mut out, mapping.encoded), Ok(()), "{}", mapping.description);
+        let used_len = buf_len - out.len();
+        assert_eq!(&decode_out_vec[..used_len], mapping.rawdata, "{}", mapping.description);
+
+        // One byte too small should fail.
+        if !mapping.rawdata.is_empty() {
+            let mut decode_out_vec = vec![0xCC_u8; mapping.rawdata.len() - 1];
+            let mut out: &mut [u8] = &mut decode_out_vec[..];
+            assert_eq!(
+                cobsr::decode_to(&mut out, mapping.encoded),
+                Err(::cobs2::Error::OutputBufferTooSmall),
+                "{}",
+                mapping.description
+            );
+        }
+    }
+}
+
+#[test]
+fn test_cobsr_decode_to_slice_appends() {
+    // Successive decodes into one buffer are placed one after the other.
+    let mut buf = [0xCC_u8; 20];
+    let mut out: &mut [u8] = &mut buf;
+    cobsr::decode_to(&mut out, b"\x03AB\x01\x01").unwrap();
+    cobsr::decode_to(&mut out, b"\x02C").unwrap();
+    let used_len = 20 - out.len();
+    assert_eq!(&buf[..used_len], b"AB\0\0C");
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_decode_to_vector_predefined() {
+    let encodings = PREDEFINED_ENCODINGS.iter().chain(PREDEFINED_DECODINGS.iter());
+    for mapping in encodings {
+        // Output is appended to any existing vector content.
+        let mut decode_out_vec = b"prefix".to_vec();
+        assert_eq!(cobsr::decode_to(&mut decode_out_vec, mapping.encoded), Ok(()), "{}", mapping.description);
+        assert_eq!(&decode_out_vec[..6], b"prefix", "{}", mapping.description);
+        assert_eq!(&decode_out_vec[6..], mapping.rawdata, "{}", mapping.description);
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_decode_to_bad() {
+    let bad_encodings = [
+        (&b"\x00sAAA"[..], ::cobs2::Error::ZeroInEncodedData),
+        (&b"\x05\x00AAA"[..], ::cobs2::Error::ZeroInEncodedData),
+        (&b"\x03AB\x02\x00"[..], ::cobs2::Error::ZeroInEncodedData),
+    ];
+    for (bad_data, expected_err) in bad_encodings.iter() {
+        let mut decode_out_vec = Vec::new();
+        assert_eq!(cobsr::decode_to(&mut decode_out_vec, bad_data), Err(expected_err.clone()), "{:02X?}", bad_data);
+    }
+}
+
+#[test]
+fn test_cobsr_decode_to_input_error_precedence() {
+    // Each block is checked before any of it is written, so an invalid block is reported as
+    // such, even if the output buffer would also be too small for it.
+    let mut buf = [0xCC_u8; 1];
+    let mut out: &mut [u8] = &mut buf;
+    assert_eq!(cobsr::decode_to(&mut out, b"\x05AA\x00A"), Err(::cobs2::Error::ZeroInEncodedData));
+    let mut out: &mut [u8] = &mut buf;
+    assert_eq!(cobsr::decode_to(&mut out, b"\x7FAA\x00"), Err(::cobs2::Error::ZeroInEncodedData));
+}
+
+#[test]
 fn test_cobsr_decode_array_buffer_too_small() {
     {
         let cobsr_encoded_data = b"\x05AAAA";

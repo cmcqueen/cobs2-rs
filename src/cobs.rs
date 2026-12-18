@@ -283,6 +283,65 @@ where
     EncodeIterator::<_>::new(i.copied())
 }
 
+/// Decode COBS-encoded data, writing decoded data to the given [`CobsWrite`] sink.
+///
+/// Output is only ever appended to `out`, so any append-only sink can be used: a `&mut [u8]`
+/// cursor, a `Vec<u8>`, or a user-defined container implementing [`CobsWrite`].
+///
+/// The following errors could be returned:
+///
+/// * [`Error::ZeroInEncodedData`]
+/// * [`Error::TruncatedEncodedData`]
+/// * Any error returned by `out`. For a `&mut [u8]` sink, that is
+///   [`Error::OutputBufferTooSmall`].
+///
+/// In the error case, `out` may hold partially decoded data.
+///
+/// Example:
+///
+///     let mut decode_buf = [0x55_u8; 1000];
+///     let mut out: &mut [u8] = &mut decode_buf;
+///     let data_cobs = b"\x04ABC\x05ghij\x04xyz";
+///     cobs2::cobs::decode_to(&mut out, data_cobs).unwrap();
+///     let unused_len = out.len();
+///     let used_len = decode_buf.len() - unused_len;
+///     assert_eq!(&decode_buf[..used_len], b"ABC\0ghij\0xyz");
+///
+///     let mut decode_vec = Vec::new();
+///     cobs2::cobs::decode_to(&mut decode_vec, data_cobs).unwrap();
+///     assert_eq!(decode_vec, b"ABC\0ghij\0xyz");
+///
+pub fn decode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<()>
+where
+    W: CobsWrite + ?Sized,
+{
+    // Each COBS block is a code byte, followed by (code - 1) non-zero data bytes. A code byte of
+    // less than 0xFF implies a zero after the block's data, except at the end of the data.
+    while let Some((&code, rest)) = in_buf.split_first() {
+        if code == 0 {
+            return Err(Error::ZeroInEncodedData);
+        }
+        let run_len = code as usize - 1;
+        let run = &rest[..core::cmp::min(run_len, rest.len())];
+        if run.contains(&0) {
+            return Err(Error::ZeroInEncodedData);
+        }
+        if run.len() < run_len {
+            return Err(Error::TruncatedEncodedData);
+        }
+        out.write_bytes(run)?;
+        in_buf = &rest[run_len..];
+        if in_buf.is_empty() {
+            // End of data. Exit, without outputting a trailing zero for the end of the data.
+            break;
+        }
+        if code < 0xFF {
+            out.write_bytes(&[0])?;
+        }
+    }
+    Ok(())
+}
+
 /// Decode COBS-encoded data, writing decoded data to the given output buffer.
 ///
 /// The caller must provide a reference to a suitably-sized output buffer.
@@ -298,6 +357,8 @@ where
 /// * [`Error::ZeroInEncodedData`]
 /// * [`Error::TruncatedEncodedData`]
 ///
+/// See also [`decode_to()`], which can write to other types of output.
+///
 /// Example:
 ///
 ///     let mut decode_buf = [0x55_u8; 1000];
@@ -306,45 +367,11 @@ where
 ///     assert_eq!(decode_data.unwrap(), b"ABC\0ghij\0xyz");
 ///
 pub fn decode_array<'a>(out_buf: &'a mut [u8], in_buf: &[u8]) -> Result<&'a [u8]> {
-    let mut code_i = 0;
-    let mut out_i = 0;
-
-    if !in_buf.is_empty() {
-        loop {
-            let code = in_buf[code_i];
-            if code == 0 {
-                return Err(Error::ZeroInEncodedData);
-            }
-            for in_i in (code_i + 1)..(code_i + code as usize) {
-                if in_i >= in_buf.len() {
-                    return Err(Error::TruncatedEncodedData);
-                }
-                let in_byte = in_buf[in_i];
-                if in_byte == 0 {
-                    return Err(Error::ZeroInEncodedData);
-                }
-                if out_i >= out_buf.len() {
-                    return Err(Error::OutputBufferTooSmall);
-                }
-                out_buf[out_i] = in_byte;
-                out_i += 1;
-            }
-            code_i += code as usize;
-            if code_i >= in_buf.len() {
-                // End of data. Exit, without outputting a trailing zero for the end of the data.
-                break;
-            }
-            if code < 0xFF {
-                // Output trailing zero.
-                if out_i >= out_buf.len() {
-                    return Err(Error::OutputBufferTooSmall);
-                }
-                out_buf[out_i] = 0;
-                out_i += 1;
-            }
-        }
-    }
-    Ok(&out_buf[..out_i])
+    let out_len = out_buf.len();
+    let mut out: &mut [u8] = &mut *out_buf;
+    decode_to(&mut out, in_buf)?;
+    let used_len = out_len - out.len();
+    Ok(&out_buf[..used_len])
 }
 
 /// Decode COBS-encoded data, returning output as a vector of `u8`.
@@ -364,36 +391,8 @@ pub fn decode_array<'a>(out_buf: &'a mut [u8], in_buf: &[u8]) -> Result<&'a [u8]
 ///
 #[cfg(feature = "alloc")]
 pub fn decode_vector(in_buf: &[u8]) -> Result<alloc::vec::Vec<u8>> {
-    let mut code_i = 0;
     let mut out_vec = alloc::vec::Vec::<u8>::with_capacity(decode_max_output_size(in_buf.len()));
-
-    if !in_buf.is_empty() {
-        loop {
-            let code = in_buf[code_i];
-            if code == 0 {
-                return Err(Error::ZeroInEncodedData);
-            }
-            for in_i in (code_i + 1)..(code_i + code as usize) {
-                if in_i >= in_buf.len() {
-                    return Err(Error::TruncatedEncodedData);
-                }
-                let in_byte = in_buf[in_i];
-                if in_byte == 0 {
-                    return Err(Error::ZeroInEncodedData);
-                }
-                out_vec.push(in_byte);
-            }
-            code_i += code as usize;
-            if code_i >= in_buf.len() {
-                // End of data. Exit, without outputting a trailing zero for the end of the data.
-                break;
-            }
-            if code < 0xFF {
-                // Output trailing zero.
-                out_vec.push(0);
-            }
-        }
-    }
+    decode_to(&mut out_vec, in_buf)?;
     Ok(out_vec)
 }
 
