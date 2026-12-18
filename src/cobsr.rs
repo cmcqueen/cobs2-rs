@@ -408,9 +408,11 @@ where
 ///     let used_len = decode_buf.len() - unused_len;
 ///     assert_eq!(&decode_buf[..used_len], b"ABC\0ghij\0xyz");
 ///
+///     # #[cfg(feature = "alloc")] {
 ///     let mut decode_vec = Vec::new();
 ///     cobs2::cobsr::decode_to(&mut decode_vec, data_cobs).unwrap();
 ///     assert_eq!(decode_vec, b"ABC\0ghij\0xyz");
+///     # }
 ///
 pub fn decode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<()>
 where
