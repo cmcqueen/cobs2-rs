@@ -74,6 +74,9 @@ The following are not implemented:
 The modules provide functions for encoding and decoding. Several implementations
 are provided, which differ in the input and output data types.
 
+* Generic output, to any type implementing `CobsWrite` (no_std)
+    * `encode_to()`
+    * `decode_to()`
 * Arrays (no_std)
     * `encode_array()`
     * `decode_array()`
@@ -85,6 +88,84 @@ are provided, which differ in the input and output data types.
     * `decode_iter()`
     * `encode_ref_iter()`
     * `decode_ref_iter()`
+
+### Writing to other output types
+
+`encode_to()` and `decode_to()` write their output to any type implementing the
+`cobs2::CobsWrite` trait. Output is only ever appended, so a simple append-only
+sink is enough. `CobsWrite` is implemented for:
+
+* `&mut [u8]` — a cursor over a fixed-size buffer (no_std). Each write fills
+  the start of the slice, then advances the slice past the bytes written. So
+  afterwards, the slice refers to the unused remainder of the buffer. A write
+  that doesn't fit returns `Error::OutputBufferTooSmall`.
+* `Vec<u8>` (requires feature `alloc`) — output is appended to the vector,
+  after any existing content.
+
+```rust
+use cobs2::cobs;
+
+let data = b"ABC\0ghij\0xyz";
+
+// Encode into a fixed-size buffer.
+let mut buf = [0_u8; 100];
+let mut out: &mut [u8] = &mut buf;
+cobs::encode_to(&mut out, data)?;
+let used_len = 100 - out.len();
+assert_eq!(&buf[..used_len], b"\x04ABC\x05ghij\x04xyz");
+
+// Encode, appending to a vector.
+let mut encoded = Vec::new();
+cobs::encode_to(&mut encoded, data)?;
+assert_eq!(encoded, b"\x04ABC\x05ghij\x04xyz");
+
+// Decode, appending to a vector.
+let mut decoded = Vec::new();
+cobs::decode_to(&mut decoded, &encoded)?;
+assert_eq!(decoded, data);
+```
+
+Because a `&mut [u8]` cursor advances as it is written, several messages can
+be written one after another into the same buffer. For example, to build a
+stream of zero-delimited COBS packets:
+
+```rust
+let mut buf = [0_u8; 100];
+let mut out: &mut [u8] = &mut buf;
+for packet in [&b"AB\0C"[..], &b"\0"[..]] {
+    cobs2::cobs::encode_to(&mut out, packet)?;
+    cobs2::CobsWrite::write_bytes(&mut out, &[0])?; // Packet delimiter
+}
+let used_len = 100 - out.len();
+assert_eq!(&buf[..used_len], b"\x03AB\x02C\x00\x01\x01\x00");
+```
+
+On error, the output may contain partially encoded or decoded data.
+
+To have the functions write directly into another container, implement
+`CobsWrite` for it. The single method appends all the given bytes, or returns
+an error. For example, for a fixed-capacity container:
+
+```rust
+use cobs2::{CobsWrite, Error, Result};
+
+struct FixedBuf {
+    data: [u8; 64],
+    len: usize,
+}
+
+impl CobsWrite for FixedBuf {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<()> {
+        let end = self.len + bytes.len();
+        if end > self.data.len() {
+            return Err(Error::OutputBufferTooSmall);
+        }
+        self.data[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+        Ok(())
+    }
+}
+```
 
 ## Unit Testing
 
