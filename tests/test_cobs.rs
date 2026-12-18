@@ -837,6 +837,9 @@ fn test_cobs_round_trip_all_apis() {
                 "{}",
                 what
             );
+            let mut encode_to_vec = Vec::new();
+            cobs::encode_to(&mut encode_to_vec, &data).unwrap();
+            assert_eq!(encode_to_vec, encoded, "{}", what);
             assert_eq!(
                 cobs::encode_iter(data.iter().copied()).collect::<Vec<u8>>(),
                 encoded,
@@ -859,6 +862,9 @@ fn test_cobs_round_trip_all_apis() {
                 "{}",
                 what
             );
+            let mut decode_to_vec = Vec::new();
+            cobs::decode_to(&mut decode_to_vec, &encoded).unwrap();
+            assert_eq!(decode_to_vec, data, "{}", what);
             assert_eq!(
                 cobs::decode_iter(encoded.iter().copied()).collect::<Vec<u8>>(),
                 data,

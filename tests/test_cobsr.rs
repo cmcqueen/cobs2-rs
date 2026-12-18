@@ -821,6 +821,9 @@ fn test_cobsr_round_trip_all_apis() {
                 "{}",
                 what
             );
+            let mut encode_to_vec = Vec::new();
+            cobsr::encode_to(&mut encode_to_vec, &data).unwrap();
+            assert_eq!(encode_to_vec, encoded, "{}", what);
             assert_eq!(
                 cobsr::encode_iter(data.iter().copied()).collect::<Vec<u8>>(),
                 encoded,
@@ -843,6 +846,9 @@ fn test_cobsr_round_trip_all_apis() {
                 "{}",
                 what
             );
+            let mut decode_to_vec = Vec::new();
+            cobsr::decode_to(&mut decode_to_vec, &encoded).unwrap();
+            assert_eq!(decode_to_vec, data, "{}", what);
             assert_eq!(
                 cobsr::decode_iter(encoded.iter().copied()).collect::<Vec<u8>>(),
                 data,
@@ -1081,6 +1087,13 @@ fn test_cobsr_encodings_rejected_by_cobs_decoders() {
         let err = ::cobs2::Error::TruncatedEncodedData;
         assert_eq!(
             cobs::decode_vector(mapping.encoded),
+            Err(err.clone()),
+            "{}",
+            mapping.description
+        );
+        let mut decode_to_vec = Vec::new();
+        assert_eq!(
+            cobs::decode_to(&mut decode_to_vec, mapping.encoded),
             Err(err.clone()),
             "{}",
             mapping.description
