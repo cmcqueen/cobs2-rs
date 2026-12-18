@@ -485,3 +485,206 @@ fn test_cobsr_ref_iter_predefined_w_bytes() {
         assert_eq!(decode_out_bytes, mapping.rawdata, "{}", mapping.description);
     }
 }
+
+/// Simple deterministic pseudo-random byte generator, for repeatable tests.
+struct TestRng(u32);
+
+impl TestRng {
+    fn next_u8(&mut self) -> u8 {
+        self.0 = self.0.wrapping_mul(1103515245).wrapping_add(12345);
+        (self.0 >> 16) as u8
+    }
+
+    /// Random data of the given length. `zero_1_in` sets the density of zero bytes (0 for none).
+    fn data(&mut self, len: usize, zero_1_in: u8) -> Vec<u8> {
+        (0..len)
+            .map(|_| {
+                let r = self.next_u8();
+                if zero_1_in != 0 && r % zero_1_in == 0 { 0 } else { r.max(1) }
+            })
+            .collect()
+    }
+}
+
+/// Test lengths covering block boundaries (multiples of 254) up to several blocks.
+fn test_lengths() -> impl Iterator<Item = usize> {
+    (0..600_usize).chain([761, 762, 763, 1015, 1016, 1017, 2000, 2539, 2540, 2541].iter().copied())
+}
+
+fn assert_size_hint(hint: (usize, Option<usize>), actual: usize, what: &str) {
+    assert!(hint.0 <= actual, "{}: size_hint {:?}, actual {}", what, hint, actual);
+    if let Some(upper) = hint.1 {
+        assert!(actual <= upper, "{}: size_hint {:?}, actual {}", what, hint, actual);
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_round_trip_all_apis() {
+    // Every encoder must give the same output, and every decoder must recover the original,
+    // across many lengths (including multi-block) and densities of zero-bytes.
+    let mut rng = TestRng(11);
+    for len in test_lengths() {
+        for zero_1_in in [0_u8, 1, 2, 8, 255] {
+            let data = rng.data(len, zero_1_in);
+            let what = format!("len {} zero_1_in {}", len, zero_1_in);
+
+            let encoded = cobsr::encode_vector(&data).unwrap();
+            let mut buf = vec![0xCC_u8; cobsr::encode_max_output_size(len)];
+            assert_eq!(cobsr::encode_array(&mut buf, &data).unwrap(), &encoded[..], "{}", what);
+            assert_eq!(cobsr::encode_iter(data.iter().copied()).collect::<Vec<u8>>(), encoded, "{}", what);
+            assert_eq!(cobsr::encode_ref_iter(data.iter()).collect::<Vec<u8>>(), encoded, "{}", what);
+            assert!(!encoded.contains(&0), "{}", what);
+
+            assert_eq!(cobsr::decode_vector(&encoded).unwrap(), data, "{}", what);
+            let mut buf = vec![0xCC_u8; cobsr::decode_max_output_size(encoded.len())];
+            assert_eq!(cobsr::decode_array(&mut buf, &encoded).unwrap(), &data[..], "{}", what);
+            assert_eq!(cobsr::decode_iter(encoded.iter().copied()).collect::<Vec<u8>>(), data, "{}", what);
+            assert_eq!(cobsr::decode_ref_iter(encoded.iter()).collect::<Vec<u8>>(), data, "{}", what);
+            assert_eq!(cobsr::decode_result_iter(encoded.iter().copied()).collect::<Result<Vec<u8>>>().unwrap(), data, "{}", what);
+            assert_eq!(cobsr::decode_result_ref_iter(encoded.iter()).collect::<Result<Vec<u8>>>().unwrap(), data, "{}", what);
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_output_size_bounds() {
+    // Actual encoded and decoded sizes must be within the min/max output size functions' bounds.
+    let mut rng = TestRng(12);
+    for len in test_lengths() {
+        for zero_1_in in [0_u8, 1, 3, 50] {
+            let data = rng.data(len, zero_1_in);
+            let encoded = cobsr::encode_vector(&data).unwrap();
+            let what = format!("len {} zero_1_in {} encoded len {}", len, zero_1_in, encoded.len());
+            assert!(cobsr::encode_min_output_size(len) <= encoded.len(), "{}", what);
+            assert!(encoded.len() <= cobsr::encode_max_output_size(len), "{}", what);
+            assert!(cobsr::decode_min_output_size(encoded.len()) <= len, "{}", what);
+            assert!(len <= cobsr::decode_max_output_size(encoded.len()), "{}", what);
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_iter_size_hint() {
+    // Every iterator's size_hint() must bound the number of items it actually produces, at
+    // every point through the iteration.
+    let mut rng = TestRng(13);
+    for len in test_lengths().step_by(7) {
+        for zero_1_in in [0_u8, 1, 8] {
+            let data = rng.data(len, zero_1_in);
+            let encoded = cobsr::encode_vector(&data).unwrap();
+            let what = format!("len {} zero_1_in {}", len, zero_1_in);
+
+            macro_rules! check {
+                ($name:expr, $make_iter:expr) => {{
+                    let total = $make_iter.count();
+                    let mut it = $make_iter;
+                    for consumed in 0..=total {
+                        let hint = it.size_hint();
+                        assert_size_hint(hint, total - consumed, &format!("{} after {} {}", $name, consumed, what));
+                        it.next();
+                    }
+                }};
+            }
+            check!("encode_iter", cobsr::encode_iter(data.iter().copied()));
+            check!("encode_ref_iter", cobsr::encode_ref_iter(data.iter()));
+            check!("decode_iter", cobsr::decode_iter(encoded.iter().copied()));
+            check!("decode_ref_iter", cobsr::decode_ref_iter(encoded.iter()));
+            check!("decode_result_iter", cobsr::decode_result_iter(encoded.iter().copied()));
+            check!("decode_result_ref_iter", cobsr::decode_result_ref_iter(encoded.iter()));
+        }
+    }
+}
+
+#[test]
+fn test_cobsr_iter_after_end() {
+    // Once input is exhausted, iterators keep returning None.
+    for mapping in PREDEFINED_ENCODINGS.iter() {
+        let mut it = cobsr::encode_iter(mapping.rawdata.iter().copied());
+        assert_eq!(it.by_ref().count(), mapping.encoded.len(), "{}", mapping.description);
+        for _ in 0..3 {
+            assert_eq!(it.next(), None, "encode_iter {}", mapping.description);
+        }
+
+        let mut it = cobsr::decode_iter(mapping.encoded.iter().copied());
+        assert_eq!(it.by_ref().count(), mapping.rawdata.len(), "{}", mapping.description);
+        for _ in 0..3 {
+            assert_eq!(it.next(), None, "decode_iter {}", mapping.description);
+        }
+
+        let mut it = cobsr::decode_ref_iter(mapping.encoded.iter());
+        assert_eq!(it.by_ref().count(), mapping.rawdata.len(), "{}", mapping.description);
+        for _ in 0..3 {
+            assert_eq!(it.next(), None, "decode_ref_iter {}", mapping.description);
+        }
+
+        let mut it = cobsr::decode_result_iter(mapping.encoded.iter().copied());
+        assert_eq!(it.by_ref().count(), mapping.rawdata.len(), "{}", mapping.description);
+        for _ in 0..3 {
+            assert_eq!(it.next(), None, "decode_result_iter {}", mapping.description);
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_decode_iter_zero_delimited_stream() {
+    // decode_iter() can decode a stream of zero-delimited packets, one packet at a time.
+    let packets: Vec<&[u8]> = PREDEFINED_ENCODINGS.iter().map(|m| m.rawdata).collect();
+    let mut stream = Vec::new();
+    for packet in packets.iter() {
+        stream.extend(cobsr::encode_vector(packet).unwrap());
+        stream.push(0);
+    }
+
+    let mut it = cobsr::decode_iter(stream.iter().copied());
+    for (i, packet) in packets.iter().enumerate() {
+        let decoded: Vec<u8> = it.by_ref().collect();
+        assert_eq!(&decoded[..], *packet, "packet {}: {}", i, PREDEFINED_ENCODINGS[i].description);
+    }
+    assert_eq!(it.next(), None);
+
+    let mut it = cobsr::decode_ref_iter(stream.iter());
+    for (i, packet) in packets.iter().enumerate() {
+        let decoded: Vec<u8> = it.by_ref().collect();
+        assert_eq!(&decoded[..], *packet, "packet {}: {}", i, PREDEFINED_ENCODINGS[i].description);
+    }
+    assert_eq!(it.next(), None);
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_decode_iter_bad_best_effort() {
+    // decode_iter() doesn't report errors, but decodes as far as it can.
+    let cases: [(&[u8], &[u8]); 3] = [
+        (b"\x03AB\x00\x02C", b"AB"),      // Zero in middle: regarded as end of data.
+        (b"\x00\x02C", b""),              // Leading zero: regarded as end of data.
+        (b"\x05A\x00B", b"A\x05"),        // Zero within a block: final length code is output.
+    ];
+    for (encoded, expected) in cases.iter() {
+        let decoded: Vec<u8> = cobsr::decode_iter(encoded.iter().copied()).collect();
+        assert_eq!(&decoded[..], *expected, "{:02X?}", encoded);
+        let decoded: Vec<u8> = cobsr::decode_ref_iter(encoded.iter()).collect();
+        assert_eq!(&decoded[..], *expected, "{:02X?}", encoded);
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn test_cobsr_encodings_rejected_by_cobs_decoders() {
+    // Where COBS/R moves the final data byte into the length code, the result is not valid
+    // COBS. The COBS decoders must report it as truncated, not silently decode it.
+    use ::cobs2::cobs;
+    for mapping in PREDEFINED_ENCODINGS.iter() {
+        let cobs_encoded = cobs::encode_vector(mapping.rawdata).unwrap();
+        if cobs_encoded == mapping.encoded {
+            continue; // Same in COBS and COBS/R.
+        }
+        let err = ::cobs2::Error::TruncatedEncodedData;
+        assert_eq!(cobs::decode_vector(mapping.encoded), Err(err.clone()), "{}", mapping.description);
+        let result: Result<Vec<u8>> = cobs::decode_result_iter(mapping.encoded.iter().copied()).collect();
+        assert_eq!(result, Err(err), "{}", mapping.description);
+    }
+}
