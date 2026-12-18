@@ -80,13 +80,6 @@ pub const fn encode_max_output_size(input_len: usize) -> usize {
     }
 }
 
-/// Common function for converting an iterator encoder's input iterator size hint to an output size hint.
-fn encode_size_hint(in_hint: (usize, Option<usize>)) -> (usize, Option<usize>) {
-    let lower_bound = encode_min_output_size(in_hint.0);
-    let upper_bound = in_hint.1.map(|x| encode_max_output_size(x));
-    (lower_bound, upper_bound)
-}
-
 /// Calculate the minimum possible decoded output size, for a given size of COBS-encoded input.
 ///
 /// Worst-case is for decoding output from a naive COBS encoder. So, same as for COBS decoding.
@@ -102,13 +95,6 @@ pub const fn decode_min_output_size(input_len: usize) -> usize {
 /// Calculate the maximum possible decoded output size, for a given size of COBS/R-encoded input.
 pub const fn decode_max_output_size(input_len: usize) -> usize {
     input_len
-}
-
-/// Common function for converting an iterator decoder's input iterator size hint to an output size hint.
-fn decode_size_hint(in_hint: (usize, Option<usize>)) -> (usize, Option<usize>) {
-    let lower_bound = decode_min_output_size(in_hint.0);
-    let upper_bound = in_hint.1.map(|x| decode_max_output_size(x));
-    (lower_bound, upper_bound)
 }
 
 /// Encode data into COBS/R encoded form, writing output to the given output buffer.
@@ -339,8 +325,31 @@ where
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let in_iter_size_hint = self.in_iter.size_hint();
-        encode_size_hint(in_iter_size_hint)
+        // Input bytes already read and held, waiting to be output.
+        let held = if self.hold_write_i != 0 {
+            (self.hold_write_i - self.hold_read_i) as usize
+        } else {
+            0
+        };
+        if self.eof {
+            return (held, Some(held));
+        }
+        let (in_lower, in_upper) = self.in_iter.size_hint();
+        // Include an input byte already read ahead.
+        let lookahead = matches!(self.in_lookahead, Some(Some(_))) as usize;
+        let in_lower = in_lower.saturating_add(lookahead);
+        let in_upper = in_upper.and_then(|n| n.checked_add(lookahead));
+        // After a maximum-length 0xFF block, no more output is needed if the input is empty.
+        let rest = |n: usize, f: fn(usize) -> usize| {
+            if self.last_run_0xff && n == 0 {
+                0
+            } else {
+                f(n)
+            }
+        };
+        let lower = held.saturating_add(rest(in_lower, encode_min_output_size));
+        let upper = in_upper.and_then(|n| held.checked_add(rest(n, encode_max_output_size)));
+        (lower, upper)
     }
 }
 
@@ -572,8 +581,23 @@ where
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let in_iter_size_hint = self.in_iter.size_hint();
-        decode_size_hint(in_iter_size_hint)
+        if self.eof {
+            // The next call returns None.
+            return (0, Some(0));
+        }
+        // No lower bound can be given, because a zero in the input ends the output early.
+        let (_, in_upper) = self.in_iter.size_hint();
+        // Each input byte gives at most one output item, except that a packet's first length code
+        // gives none. One more item can be output at the end of the input, for a block that is
+        // in progress.
+        let upper = in_upper.and_then(|n| {
+            if self.last_run == 0 {
+                Some(n)
+            } else {
+                n.checked_add(1)
+            }
+        });
+        (0, upper)
     }
 }
 
@@ -695,8 +719,23 @@ where
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let in_iter_size_hint = self.in_iter.size_hint();
-        decode_size_hint(in_iter_size_hint)
+        if self.eof {
+            // The next call returns None.
+            return (0, Some(0));
+        }
+        // No lower bound can be given, because a zero in the input ends the output early.
+        let (_, in_upper) = self.in_iter.size_hint();
+        // Each input byte gives at most one output item, except that a packet's first length code
+        // gives none. One more item can be output at the end of the input, for a block that is
+        // in progress.
+        let upper = in_upper.and_then(|n| {
+            if self.last_run == 0 {
+                Some(n)
+            } else {
+                n.checked_add(1)
+            }
+        });
+        (0, upper)
     }
 }
 
