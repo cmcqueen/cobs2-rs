@@ -441,6 +441,10 @@ where
             let in_iter_next = self.in_iter.next();
             let byte_val = in_iter_next.unwrap_or(0);
             if byte_val == 0 {
+                // End of data. Reset the decoding state, so that if the input continues after
+                // a zero delimiter, the next packet is decoded from a clean start.
+                self.last_run = 0;
+                self.count_run = 0;
                 return None;
             }
             if self.count_run == 0 {
@@ -477,6 +481,10 @@ where
 /// insufficient bytes are present following a length code, the output will simply stop at the end
 /// of the available data.
 ///
+/// If the input continues after a zero, calling [`Iterator::next()`] again after the iterator has
+/// returned [`None`] decodes the following data as a new packet. So a stream of zero-delimited
+/// packets can be decoded one packet at a time, for example with [`Iterator::by_ref()`].
+///
 ///     let data_cobs = b"\x04ABC\x05ghij\x04xyz".to_vec();
 ///     let decode_data: Vec<u8> = cobs2::cobs::decode_iter(data_cobs.into_iter()).collect();
 ///     assert_eq!(decode_data, b"ABC\0ghij\0xyz");
@@ -501,6 +509,10 @@ where
 /// best-effort. In the event of any zero in the input, this will be regarded as end-of-data. If
 /// insufficient bytes are present following a length code, the output will simply stop at the end
 /// of the available data.
+///
+/// If the input continues after a zero, calling [`Iterator::next()`] again after the iterator has
+/// returned [`None`] decodes the following data as a new packet. So a stream of zero-delimited
+/// packets can be decoded one packet at a time, for example with [`Iterator::by_ref()`].
 ///
 ///     let data_cobs = b"\x04ABC\x05ghij\x04xyz".to_vec();
 ///     let decode_data: Vec<u8> = cobs2::cobs::decode_ref_iter(data_cobs.iter()).collect();
