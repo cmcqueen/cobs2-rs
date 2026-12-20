@@ -362,6 +362,7 @@ fn test_cobs_decode_vector_predefined() {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[test]
 fn test_cobs_decode_vector_bad() {
     // Try decoding bad data.
