@@ -43,13 +43,13 @@ fn main() -> Result<(), cobs2::Error> {
         let bad_cobs_encoded_data = b"\x00sAAA";
         let result = cobs2::cobs::decode_array(&mut cobs_decode_buf, bad_cobs_encoded_data);
         assert_eq!(result, Err(cobs2::Error::ZeroInEncodedData));
-        let result: cobs2::Result<Vec<u8>> = cobs2::cobs::decode_result_iter(bad_cobs_encoded_data.into_iter().copied()).collect();
+        let result: cobs2::Result<Vec<u8>> = cobs2::cobs::decode_result_iter(bad_cobs_encoded_data.iter().copied()).collect();
         assert_eq!(result, Err(cobs2::Error::ZeroInEncodedData));
 
         let bad_cobs_encoded_data = b"\x05AAA";
         let result = cobs2::cobs::decode_array(&mut cobs_decode_buf, bad_cobs_encoded_data);
         assert_eq!(result, Err(cobs2::Error::TruncatedEncodedData));
-        let result: cobs2::Result<Vec<u8>> = cobs2::cobs::decode_result_iter(bad_cobs_encoded_data.into_iter().copied()).collect();
+        let result: cobs2::Result<Vec<u8>> = cobs2::cobs::decode_result_iter(bad_cobs_encoded_data.iter().copied()).collect();
         assert_eq!(result, Err(cobs2::Error::TruncatedEncodedData));
     }
 

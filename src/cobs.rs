@@ -18,7 +18,7 @@ pub const fn encode_max_output_size(input_len: usize) -> usize {
     } else if input_len >= usize::MAX - 253 {
         usize::MAX
     } else {
-        let increase = (input_len + 253) / 254;
+        let increase = input_len.div_ceil(254);
         if input_len >= usize::MAX - increase {
             usize::MAX
         } else {
@@ -39,11 +39,7 @@ pub const fn decode_min_output_size(input_len: usize) -> usize {
 
 /// Calculate the maximum possible decoded output size, for a given size of COBS-encoded input.
 pub const fn decode_max_output_size(input_len: usize) -> usize {
-    if input_len > 1 {
-        input_len - 1
-    } else {
-        0
-    }
+    input_len.saturating_sub(1)
 }
 
 /// Encode data into COBS encoded form, writing output to the given output buffer.
@@ -177,14 +173,14 @@ where
     I: Iterator<Item = u8>,
 {
     fn new(i: I) -> EncodeIterator<I> {
-        return EncodeIterator {
+        EncodeIterator {
             in_iter: i,
             eof: false,
             last_run_0xff: false,
             hold_write_i: 0,
             hold_read_i: 0,
             hold_buf: [1; 255],
-        };
+        }
     }
 }
 
@@ -426,12 +422,12 @@ where
     I: Iterator<Item = u8>,
 {
     fn new(i: I) -> DecodeIterator<I> {
-        return DecodeIterator {
+        DecodeIterator {
             in_iter: i,
             eof: false,
             last_run: 0,
             count_run: 0,
-        };
+        }
     }
 }
 
@@ -555,12 +551,12 @@ where
     I: Iterator<Item = u8>,
 {
     fn new(i: I) -> DecodeResultIterator<I> {
-        return DecodeResultIterator {
+        DecodeResultIterator {
             in_iter: i,
             eof: false,
             last_run: 0,
             count_run: 0,
-        };
+        }
     }
 }
 

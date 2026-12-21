@@ -71,7 +71,7 @@ pub const fn encode_max_output_size(input_len: usize) -> usize {
     } else if input_len >= usize::MAX - 253 {
         usize::MAX
     } else {
-        let increase = (input_len + 253) / 254;
+        let increase = input_len.div_ceil(254);
         if input_len >= usize::MAX - increase {
             usize::MAX
         } else {
@@ -243,7 +243,7 @@ where
     I: Iterator<Item = u8>,
 {
     fn new(i: I) -> EncodeIterator<I> {
-        return EncodeIterator {
+        EncodeIterator {
             in_iter: i,
             in_lookahead: None,
             eof: false,
@@ -251,7 +251,7 @@ where
             hold_write_i: 0,
             hold_read_i: 0,
             hold_buf: [1; 255],
-        };
+        }
     }
 }
 
@@ -284,7 +284,7 @@ where
                 let in_iter_next = self.in_iter.next();
                 if in_iter_next.is_none() {
                     self.eof = true;
-                    if last_byte >= 0xFF {
+                    if last_byte == 0xFF {
                         self.hold_write_i -= 1;
                     }
                 }
@@ -527,12 +527,12 @@ where
     I: Iterator<Item = u8>,
 {
     fn new(i: I) -> DecodeIterator<I> {
-        return DecodeIterator {
+        DecodeIterator {
             in_iter: i,
             eof: false,
             last_run: 0,
             count_run: 0,
-        };
+        }
     }
 }
 
@@ -670,12 +670,12 @@ where
     I: Iterator<Item = u8>,
 {
     fn new(i: I) -> DecodeResultIterator<I> {
-        return DecodeResultIterator {
+        DecodeResultIterator {
             in_iter: i,
             eof: false,
             last_run: 0,
             count_run: 0,
-        };
+        }
     }
 }
 
