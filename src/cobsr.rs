@@ -94,6 +94,9 @@ pub const fn decode_max_output_size(input_len: usize) -> usize {
 /// Output is only ever appended to `out`, so any append-only sink can be used: a `&mut [u8]`
 /// cursor, a `Vec<u8>`, or a user-defined container implementing [`CobsWrite`].
 ///
+/// The return value is a [`Result`] that in the [`Ok`] case is the number of bytes written to
+/// `out`.
+///
 /// Errors returned by `out` are passed on to the caller. In that case, `out` may hold a partial
 /// encoding. For a `&mut [u8]` sink, the following error could be returned:
 ///
@@ -104,9 +107,7 @@ pub const fn decode_max_output_size(input_len: usize) -> usize {
 ///     let mut cobs_buf = [0x55_u8; 1000];
 ///     let mut out: &mut [u8] = &mut cobs_buf;
 ///     let data = b"ABC\0ghij\0xyz";
-///     cobs2::cobsr::encode_to(&mut out, data).unwrap();
-///     let unused_len = out.len();
-///     let used_len = cobs_buf.len() - unused_len;
+///     let used_len = cobs2::cobsr::encode_to(&mut out, data).unwrap();
 ///     assert_eq!(&cobs_buf[..used_len], b"\x04ABC\x05ghijzxy");
 ///
 ///     # #[cfg(feature = "alloc")] {
@@ -115,13 +116,14 @@ pub const fn decode_max_output_size(input_len: usize) -> usize {
 ///     assert_eq!(cobs_vec, b"\x04ABC\x05ghijzxy");
 ///     # }
 ///
-pub fn encode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<()>
+pub fn encode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<usize>
 where
     W: CobsWrite + ?Sized,
 {
     // Each COBS block is a code byte followed by up to 254 non-zero data bytes. Because the
     // whole input is available, find each block's length before writing it, so the code byte
     // can be written first, without needing to go back and patch it.
+    let mut out_len = 0;
     loop {
         let limit = core::cmp::min(in_buf.len(), 0xFE);
         match in_buf[..limit].iter().position(|&x| x == 0) {
@@ -129,6 +131,7 @@ where
                 // Block ends with an (implied) zero, which is consumed.
                 out.write_bytes(&[run_len as u8 + 1])?;
                 out.write_bytes(&in_buf[..run_len])?;
+                out_len += 1 + run_len;
                 in_buf = &in_buf[run_len + 1..];
             }
             None => {
@@ -144,14 +147,16 @@ where
                     if let Some((&last_value, run_head)) = run.split_last() {
                         if last_value >= code {
                             out.write_bytes(&[last_value])?;
-                            return out.write_bytes(run_head);
+                            out.write_bytes(run_head)?;
+                            return Ok(out_len + run.len());
                         }
                     }
                 }
                 out.write_bytes(&[code])?;
                 out.write_bytes(run)?;
+                out_len += 1 + run.len();
                 if is_final {
-                    return Ok(());
+                    return Ok(out_len);
                 }
             }
         }
@@ -183,10 +188,7 @@ where
 ///     assert_eq!(data_cobs.unwrap(), b"\x04ABC\x05ghijzxy");
 ///
 pub fn encode_array<'a>(out_buf: &'a mut [u8], in_buf: &[u8]) -> Result<&'a [u8]> {
-    let out_len = out_buf.len();
-    let mut out: &mut [u8] = &mut *out_buf;
-    encode_to(&mut out, in_buf)?;
-    let used_len = out_len - out.len();
+    let used_len = encode_to(&mut &mut *out_buf, in_buf)?;
     Ok(&out_buf[..used_len])
 }
 
@@ -380,6 +382,9 @@ where
 /// Output is only ever appended to `out`, so any append-only sink can be used: a `&mut [u8]`
 /// cursor, a `Vec<u8>`, or a user-defined container implementing [`CobsWrite`].
 ///
+/// The return value is a [`Result`] that in the [`Ok`] case is the number of bytes written to
+/// `out`.
+///
 /// The following errors could be returned:
 ///
 /// * [`Error::ZeroInEncodedData`]
@@ -393,9 +398,7 @@ where
 ///     let mut decode_buf = [0x55_u8; 1000];
 ///     let mut out: &mut [u8] = &mut decode_buf;
 ///     let data_cobs = b"\x04ABC\x05ghijzxy";
-///     cobs2::cobsr::decode_to(&mut out, data_cobs).unwrap();
-///     let unused_len = out.len();
-///     let used_len = decode_buf.len() - unused_len;
+///     let used_len = cobs2::cobsr::decode_to(&mut out, data_cobs).unwrap();
 ///     assert_eq!(&decode_buf[..used_len], b"ABC\0ghij\0xyz");
 ///
 ///     # #[cfg(feature = "alloc")] {
@@ -404,12 +407,13 @@ where
 ///     assert_eq!(decode_vec, b"ABC\0ghij\0xyz");
 ///     # }
 ///
-pub fn decode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<()>
+pub fn decode_to<W>(out: &mut W, mut in_buf: &[u8]) -> Result<usize>
 where
     W: CobsWrite + ?Sized,
 {
     // Each COBS block is a code byte, followed by (code - 1) non-zero data bytes. A code byte of
     // less than 0xFF implies a zero after the block's data, except at the end of the data.
+    let mut out_len = 0;
     while let Some((&code, rest)) = in_buf.split_first() {
         if code == 0 {
             return Err(Error::ZeroInEncodedData);
@@ -422,13 +426,15 @@ where
                 return Err(Error::ZeroInEncodedData);
             }
             out.write_bytes(rest)?;
-            return out.write_bytes(&[code]);
+            out.write_bytes(&[code])?;
+            return Ok(out_len + rest.len() + 1);
         }
         let run = &rest[..run_len];
         if run.contains(&0) {
             return Err(Error::ZeroInEncodedData);
         }
         out.write_bytes(run)?;
+        out_len += run.len();
         in_buf = &rest[run_len..];
         if in_buf.is_empty() {
             // End of data. Exit, without outputting a trailing zero for the end of the data.
@@ -436,9 +442,10 @@ where
         }
         if code < 0xFF {
             out.write_bytes(&[0])?;
+            out_len += 1;
         }
     }
-    Ok(())
+    Ok(out_len)
 }
 
 /// Decode COBS/R-encoded data, writing decoded data to the given output buffer.
@@ -465,10 +472,7 @@ where
 ///     assert_eq!(decode_data.unwrap(), b"ABC\0ghij\0xyz");
 ///
 pub fn decode_array<'a>(out_buf: &'a mut [u8], in_buf: &[u8]) -> Result<&'a [u8]> {
-    let out_len = out_buf.len();
-    let mut out: &mut [u8] = &mut *out_buf;
-    decode_to(&mut out, in_buf)?;
-    let used_len = out_len - out.len();
+    let used_len = decode_to(&mut &mut *out_buf, in_buf)?;
     Ok(&out_buf[..used_len])
 }
 

@@ -102,6 +102,8 @@ sink is enough. `CobsWrite` is implemented for:
 * `Vec<u8>` (requires feature `alloc`) — output is appended to the vector,
   after any existing content.
 
+On success, they return the number of bytes written.
+
 ```rust
 use cobs2::cobs;
 
@@ -110,13 +112,13 @@ let data = b"ABC\0ghij\0xyz";
 // Encode into a fixed-size buffer.
 let mut buf = [0_u8; 100];
 let mut out: &mut [u8] = &mut buf;
-cobs::encode_to(&mut out, data)?;
-let used_len = 100 - out.len();
+let used_len = cobs::encode_to(&mut out, data)?;
 assert_eq!(&buf[..used_len], b"\x04ABC\x05ghij\x04xyz");
 
 // Encode, appending to a vector.
 let mut encoded = Vec::new();
-cobs::encode_to(&mut encoded, data)?;
+let encoded_len = cobs::encode_to(&mut encoded, data)?;
+assert_eq!(encoded_len, 13);
 assert_eq!(encoded, b"\x04ABC\x05ghij\x04xyz");
 
 // Decode, appending to a vector.

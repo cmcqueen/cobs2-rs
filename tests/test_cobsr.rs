@@ -234,7 +234,7 @@ fn test_cobsr_encode_to_slice_predefined() {
         let mut out: &mut [u8] = &mut encode_out_vec[..];
         assert_eq!(
             cobsr::encode_to(&mut out, mapping.rawdata),
-            Ok(()),
+            Ok(mapping.encoded.len()),
             "{}",
             mapping.description
         );
@@ -247,7 +247,7 @@ fn test_cobsr_encode_to_slice_predefined() {
         let mut out: &mut [u8] = &mut encode_out_vec[..];
         assert_eq!(
             cobsr::encode_to(&mut out, mapping.rawdata),
-            Ok(()),
+            Ok(mapping.encoded.len()),
             "{}",
             mapping.description
         );
@@ -276,8 +276,8 @@ fn test_cobsr_encode_to_slice_appends() {
     // Successive encodes into one buffer are placed one after the other.
     let mut buf = [0xCC_u8; 20];
     let mut out: &mut [u8] = &mut buf;
-    cobsr::encode_to(&mut out, b"AB\0C").unwrap();
-    cobsr::encode_to(&mut out, b"\x01").unwrap();
+    assert_eq!(cobsr::encode_to(&mut out, b"AB\0C"), Ok(4));
+    assert_eq!(cobsr::encode_to(&mut out, b"\x01"), Ok(2));
     let used_len = 20 - out.len();
     assert_eq!(&buf[..used_len], b"\x03ABC\x02\x01");
 }
@@ -290,7 +290,7 @@ fn test_cobsr_encode_to_vector_predefined() {
         let mut encode_out_vec = b"prefix".to_vec();
         assert_eq!(
             cobsr::encode_to(&mut encode_out_vec, mapping.rawdata),
-            Ok(()),
+            Ok(mapping.encoded.len()),
             "{}",
             mapping.description
         );
@@ -334,7 +334,10 @@ fn test_cobsr_encode_to_matches_iter() {
                 let expected: Vec<u8> = cobsr::encode_iter(data.iter().copied()).collect();
 
                 let mut encode_out_vec = Vec::new();
-                cobsr::encode_to(&mut encode_out_vec, &data).unwrap();
+                assert_eq!(
+                    cobsr::encode_to(&mut encode_out_vec, &data),
+                    Ok(expected.len())
+                );
                 assert_eq!(
                     encode_out_vec, expected,
                     "len {} zero_1_in {} last {:?}",
@@ -412,7 +415,7 @@ fn test_cobsr_decode_to_slice_predefined() {
         let mut out: &mut [u8] = &mut decode_out_vec[..];
         assert_eq!(
             cobsr::decode_to(&mut out, mapping.encoded),
-            Ok(()),
+            Ok(mapping.rawdata.len()),
             "{}",
             mapping.description
         );
@@ -425,7 +428,7 @@ fn test_cobsr_decode_to_slice_predefined() {
         let mut out: &mut [u8] = &mut decode_out_vec[..];
         assert_eq!(
             cobsr::decode_to(&mut out, mapping.encoded),
-            Ok(()),
+            Ok(mapping.rawdata.len()),
             "{}",
             mapping.description
         );
@@ -456,8 +459,8 @@ fn test_cobsr_decode_to_slice_appends() {
     // Successive decodes into one buffer are placed one after the other.
     let mut buf = [0xCC_u8; 20];
     let mut out: &mut [u8] = &mut buf;
-    cobsr::decode_to(&mut out, b"\x03AB\x01\x01").unwrap();
-    cobsr::decode_to(&mut out, b"\x02C").unwrap();
+    assert_eq!(cobsr::decode_to(&mut out, b"\x03AB\x01\x01"), Ok(4));
+    assert_eq!(cobsr::decode_to(&mut out, b"\x02C"), Ok(1));
     let used_len = 20 - out.len();
     assert_eq!(&buf[..used_len], b"AB\0\0C");
 }
@@ -473,7 +476,7 @@ fn test_cobsr_decode_to_vector_predefined() {
         let mut decode_out_vec = b"prefix".to_vec();
         assert_eq!(
             cobsr::decode_to(&mut decode_out_vec, mapping.encoded),
-            Ok(()),
+            Ok(mapping.rawdata.len()),
             "{}",
             mapping.description
         );
@@ -822,7 +825,12 @@ fn test_cobsr_round_trip_all_apis() {
                 what
             );
             let mut encode_to_vec = Vec::new();
-            cobsr::encode_to(&mut encode_to_vec, &data).unwrap();
+            assert_eq!(
+                cobsr::encode_to(&mut encode_to_vec, &data),
+                Ok(encoded.len()),
+                "{}",
+                what
+            );
             assert_eq!(encode_to_vec, encoded, "{}", what);
             assert_eq!(
                 cobsr::encode_iter(data.iter().copied()).collect::<Vec<u8>>(),
@@ -847,7 +855,12 @@ fn test_cobsr_round_trip_all_apis() {
                 what
             );
             let mut decode_to_vec = Vec::new();
-            cobsr::decode_to(&mut decode_to_vec, &encoded).unwrap();
+            assert_eq!(
+                cobsr::decode_to(&mut decode_to_vec, &encoded),
+                Ok(data.len()),
+                "{}",
+                what
+            );
             assert_eq!(decode_to_vec, data, "{}", what);
             assert_eq!(
                 cobsr::decode_iter(encoded.iter().copied()).collect::<Vec<u8>>(),
