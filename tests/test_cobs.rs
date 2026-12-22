@@ -167,7 +167,7 @@ fn test_cobs_array_predefined() {
 
         let mut decode_out_vec =
             vec![0_u8; cobs::decode_max_output_size(enc_result.clone().unwrap().len())];
-        let dec_result = cobs::decode_array(&mut decode_out_vec[..], &enc_result.clone().unwrap());
+        let dec_result = cobs::decode_array(&mut decode_out_vec[..], enc_result.clone().unwrap());
         assert!(dec_result.is_ok());
         assert_eq!(
             dec_result.unwrap(),
@@ -179,7 +179,7 @@ fn test_cobs_array_predefined() {
         // COBS/R decode function should also be able to decode COBS-encoded rawdata.
         let mut decode_out_vec =
             vec![0_u8; cobsr::decode_max_output_size(enc_result.clone().unwrap().len())];
-        let dec_result = cobsr::decode_array(&mut decode_out_vec[..], &enc_result.unwrap());
+        let dec_result = cobsr::decode_array(&mut decode_out_vec[..], enc_result.unwrap());
         assert!(dec_result.is_ok());
         assert_eq!(
             dec_result.unwrap(),
