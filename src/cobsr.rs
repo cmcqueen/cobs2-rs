@@ -68,15 +68,9 @@ pub const fn encode_min_output_size(input_len: usize) -> usize {
 pub const fn encode_max_output_size(input_len: usize) -> usize {
     if input_len == 0 {
         1
-    } else if input_len >= usize::MAX - 253 {
-        usize::MAX
     } else {
         let increase = input_len.div_ceil(254);
-        if input_len >= usize::MAX - increase {
-            usize::MAX
-        } else {
-            input_len + increase
-        }
+        input_len.saturating_add(increase)
     }
 }
 
@@ -84,12 +78,8 @@ pub const fn encode_max_output_size(input_len: usize) -> usize {
 ///
 /// Worst-case is for decoding output from a naive COBS encoder. So, same as for COBS decoding.
 pub const fn decode_min_output_size(input_len: usize) -> usize {
-    if input_len >= 1 {
-        let increase = (input_len - 1) / 255;
-        input_len - 1 - increase
-    } else {
-        0
-    }
+    let n = input_len.saturating_sub(1);
+    n - n / 255
 }
 
 /// Calculate the maximum possible decoded output size, for a given size of COBS/R-encoded input.
