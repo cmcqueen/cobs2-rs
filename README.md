@@ -1,5 +1,11 @@
 # Consistent Overhead Byte Stuffing (COBS)
 
+[![crates.io](https://img.shields.io/crates/v/cobs2.svg)](https://crates.io/crates/cobs2)
+[![docs.rs](https://img.shields.io/docsrs/cobs2)](https://docs.rs/cobs2)
+[![CI](https://img.shields.io/github/actions/workflow/status/cmcqueen/cobs2-rs/ci.yml?branch=main&label=CI)](https://github.com/cmcqueen/cobs2-rs/actions/workflows/ci.yml)
+[![MSRV](https://img.shields.io/crates/msrv/cobs2)](https://github.com/cmcqueen/cobs2-rs/blob/main/Cargo.toml)
+[![License](https://img.shields.io/crates/l/cobs2.svg)](https://github.com/cmcqueen/cobs2-rs/blob/main/LICENSE.txt)
+
 Rust functions for encoding and decoding COBS.
 
 ## Intro
