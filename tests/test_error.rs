@@ -2,9 +2,18 @@ use ::cobs2::Error;
 
 #[test]
 fn test_error_display() {
-    assert_eq!(Error::OutputBufferTooSmall.to_string(), "Output buffer is too small");
-    assert_eq!(Error::ZeroInEncodedData.to_string(), "Zero found in encoded input data");
-    assert_eq!(Error::TruncatedEncodedData.to_string(), "Unexpected end of encoded input data");
+    assert_eq!(
+        Error::OutputBufferTooSmall.to_string(),
+        "Output buffer is too small"
+    );
+    assert_eq!(
+        Error::ZeroInEncodedData.to_string(),
+        "Zero found in encoded input data"
+    );
+    assert_eq!(
+        Error::TruncatedEncodedData.to_string(),
+        "Unexpected end of encoded input data"
+    );
 }
 
 #[cfg(feature = "std")]
